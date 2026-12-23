@@ -306,20 +306,33 @@
 #                         Branch (op=18)
 #===========================================================
 
+# Stop disassembly at external thunks without changing the import section bytes.
+:rpl_import is rplImportStub=1 & OP=0 & LI=0 & AA=0 & LK=0
+{
+	return [LR];
+}
+
 #b 1008 0x48 00 00 08  (assuming a starting address of 1000)
 #ba LAB_00000158		0x48 00 01 5a
-:b^REL_ABS addressLI		is $(NOTVLE) & OP=18 & REL_ABS & addressLI & LK=0
+:b^REL_ABS addressLI		is $(NOTVLE) & OP=18 & REL_ABS & addressLI & LK=0 & rel24hi=0
 {
 	goto addressLI;
 }
 
-:b^REL_ABS addressLI		is linkreg=1 & OP=18 & REL_ABS & addressLI & LK=0
+:b^REL_ABS addressLI		is linkreg=1 & OP=18 & REL_ABS & addressLI & LK=0 & rel24hi=0
     [ linkreg=0; globalset(inst_start,linkreg); ]
 {
     # don't do this anymore, detect another way
 	# call addressLI;
 	# return [LR];
 	goto addressLI;
+}
+
+# A non-linking branch to an imported function is a tail call.
+:b addressLI is $(NOTVLE) & OP=18 & AA=0 & addressLI & LK=0 & rel24hi!=0
+{
+	call addressLI;
+	return [LR];
 }
 
 #bl 0x48 00 00 09
@@ -334,7 +347,7 @@
 
 # special case when branch is to fall-through instruction, just loading the link register
 #bl 0x48 00 00 05	
-:bl addressLI	is $(NOTVLE) & OP=18 & REL_ABS & AA=0 & addressLI & LK=1 & LI=1
+:bl addressLI	is $(NOTVLE) & OP=18 & REL_ABS & AA=0 & addressLI & LK=1 & LI=1 & rel24hi=0
 										[ linkreg=0; globalset(inst_start,linkreg); ]
 {
 	LR = inst_next;

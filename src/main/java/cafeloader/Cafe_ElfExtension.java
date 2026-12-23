@@ -6,6 +6,7 @@ import java.math.BigInteger;
 import ghidra.app.util.bin.BinaryReader;
 import ghidra.app.util.bin.format.elf.*;
 import ghidra.app.util.bin.format.elf.extend.*;
+import ghidra.program.database.function.OverlappingFunctionException;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;
 import ghidra.program.model.mem.Memory;
@@ -89,16 +90,26 @@ public class Cafe_ElfExtension extends ElfExtension {
 			elfLoadHelper.createSymbol(address, name, true, elfSymbol.isAbsolute(), null);
 
 			if (elfSymbol.isFunction()) {
-				program.getExternalManager().addExtFunction(rplName, name, null,
+				var external = program.getExternalManager().addExtFunction(rplName, name, null,
 						SourceType.IMPORTED);
+				// Only the zeroed word at a function import represents an external stub.
+				Register stub = program.getRegister("rplImportStub");
+				if (stub != null && sectionName.startsWith(".fimport_")) {
+					program.getProgramContext().setValue(stub, address, address, BigInteger.ONE);
+					program.getFunctionManager().createThunkFunction(name, null, address,
+							new AddressSet(address, address.add(3)), external.getFunction(), SourceType.IMPORTED);
+				}
 			} else if (elfSymbol.isObject()) {
 				program.getExternalManager().addExtLocation(rplName, name, null,
 						SourceType.IMPORTED);
 			}
 
 			return null;
-		} catch (InvalidInputException e) {
-		} catch (DuplicateNameException e) {
+		} catch (ContextChangeException | OverlappingFunctionException e) {
+			elfLoadHelper.log("Failed to create import thunk at " + address + ": " + e.getMessage());
+			return null;
+		} catch (InvalidInputException | DuplicateNameException e) {
+			elfLoadHelper.log("Failed to import " + name + ": " + e.getMessage());
 		}
 
 		return address;

@@ -150,6 +150,8 @@ define context contextreg
   lsmul=(3,7) noflow	   # Used for Load/store multiple parsing
   regp=(8,12) noflow	   # Used in powerISA quad word instructions
   regpset=(8,12) noflow	   # Used in powerISA quad word instructions
+  rel24hi=(13,18) noflow       # REL24 displacement beyond the signed LI field
+  rplImportStub=(19,19) noflow # Zeroed function import slot
 ;
 
 @define NOTVLE "vle=0"
@@ -1017,7 +1019,7 @@ macro unpackFPSCR(tmp) {
 REL_ABS: "a"	is AA = 1 {}
 REL_ABS:			is AA = 0 {}
 
-addressLI: reloc		is LI & AA=0 	[ reloc = inst_start + LI*4;] 	{ export *[ram]:4 reloc; }
+addressLI: reloc		is LI & AA=0 & rel24hi 	[ reloc = inst_start + LI*4 + (rel24hi << 26);] 	{ export *[ram]:4 reloc; }
 addressLI: reloc 	is LI & AA=1		[ reloc = LI*4; ]				{ export *[ram]:4 reloc; }
 addressBD: reloc		is BD & AA=0		[ reloc = inst_start + BD*4; ]	{ export *[ram]:4 reloc; }
 addressBD: reloc		is BD & AA=1		[ reloc = BD*4; ]				{ export *[ram]:4 reloc; }

@@ -1,8 +1,11 @@
 package cafeloader;
 
+import java.math.BigInteger;
+
 import ghidra.app.util.bin.format.elf.*;
 import ghidra.app.util.bin.format.elf.relocation.*;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.listing.ContextChangeException;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryAccessException;
@@ -87,47 +90,61 @@ public class Cafe_ElfRelocationHandler extends AbstractElfRelocationHandler<Cafe
 
         int byteLength = 4; // most relocations affect 4-bytes (change if different)
 
-        /*
-         * If the symbol is in a SHT_RPL_IMPORTS section then we must add a memory
-         * reference because it will be too far away for the actual relocation to
-         * be valid itself.
-         */
+        int sectionIndex = sym.getSectionHeaderIndex();
+        ElfSectionHeader symbolSection = sectionIndex > 0 && sectionIndex < elf.getSections().length
+                ? elf.getSections()[sectionIndex] : null;
+        boolean isImport = symbolSection != null && symbolSection.getType() == Cafe_ElfExtension.SHT_RPL_IMPORTS.value;
+        boolean isFunctionImport = isImport && symbolSection.getNameAsString().startsWith(".fimport_");
 
-        if (sym.getSectionHeaderIndex() > 0) {
-            ElfSectionHeader symbolSection = elf.getSections()[sym.getSectionHeaderIndex()];
-            if (symbolSection.getType() == Cafe_ElfExtension.SHT_RPL_IMPORTS.value) {
-                String symbolSectionName = symbolSection.getNameAsString();
-                boolean isDataImport = false;
-                if (symbolSectionName.startsWith(".dimport_")) {
-                    program.getReferenceManager().addMemoryReference(relocationAddress,
-                            elfRelocationContext.getSymbolAddress(sym), RefType.DATA, SourceType.IMPORTED, 0);
-                    isDataImport = true;
-                } else if (symbolSectionName.startsWith(".fimport_")) {
-                    program.getReferenceManager().addMemoryReference(relocationAddress,
-                            elfRelocationContext.getSymbolAddress(sym), RefType.UNCONDITIONAL_CALL, SourceType.IMPORTED, 0);
+        // An external branch can reach beyond the signed 26-bit byte displacement.
+        // Let SLEIGH produce the reference instead of adding competing call targets.
+        if (relo == CafeRelocationType.R_PPC_REL24 && (isFunctionImport || sym.isExternal()) &&
+                (oldValue & 0xfc000002) == 0x48000000 && program.getRegister("rel24hi") != null) {
+            int delta = symbolValue + addend - offset;
+            int encoded = (delta << 6) >> 6;
+            int high = (delta - encoded) >>> 26;
+            if (high != 0) {
+                try {
+                    program.getProgramContext().setValue(program.getRegister("rel24hi"),
+                            relocationAddress, relocationAddress, BigInteger.valueOf(high));
+                } catch (ContextChangeException e) {
+                    elfRelocationContext.getLoadHelper().log("Failed to set REL24 context at " +
+                            relocationAddress + ": " + e.getMessage());
+                    return RelocationResult.FAILURE;
                 }
+            }
+        } else if (isImport) {
+            String symbolSectionName = symbolSection.getNameAsString();
+            boolean isDataImport = false;
+            if (symbolSectionName.startsWith(".dimport_")) {
+                program.getReferenceManager().addMemoryReference(relocationAddress,
+                        elfRelocationContext.getSymbolAddress(sym), RefType.DATA, SourceType.IMPORTED, 0);
+                isDataImport = true;
+            } else if (isFunctionImport) {
+                program.getReferenceManager().addMemoryReference(relocationAddress,
+                        elfRelocationContext.getSymbolAddress(sym), RefType.UNCONDITIONAL_CALL, SourceType.IMPORTED, 0);
+            }
 
-                String rplName = symbolSectionName.split("import_")[1];
-                if (!rplName.endsWith(".rpl")) {
-                    rplName += ".rpl";
-                }
+            String rplName = symbolSectionName.split("import_")[1];
+            if (!rplName.endsWith(".rpl")) {
+                rplName += ".rpl";
+            }
 
-                ExternalLocation location = program.getExternalManager().getUniqueExternalLocation(rplName, sym.getNameAsString());
-                if (location != null) {
-                    try {
-                        if (isDataImport) {
-                            program.getReferenceManager().addExternalReference(relocationAddress, 1,
-                                    location, SourceType.IMPORTED, RefType.DATA);
-                        } else {
-                            program.getReferenceManager().addExternalReference(relocationAddress, 1,
-                                    location, SourceType.IMPORTED, RefType.UNCONDITIONAL_CALL);
-                        }
-                    } catch (InvalidInputException e) {
-                        Msg.warn(this, "addExternalReference failed with " + e);
+            ExternalLocation location = program.getExternalManager().getUniqueExternalLocation(rplName, sym.getNameAsString());
+            if (location != null) {
+                try {
+                    if (isDataImport) {
+                        program.getReferenceManager().addExternalReference(relocationAddress, 1,
+                                location, SourceType.IMPORTED, RefType.DATA);
+                    } else {
+                        program.getReferenceManager().addExternalReference(relocationAddress, 1,
+                                location, SourceType.IMPORTED, RefType.UNCONDITIONAL_CALL);
                     }
-                } else {
-                    Msg.warn(this, "Failed to find location for " + sym.getNameAsString());
+                } catch (InvalidInputException e) {
+                    Msg.warn(this, "addExternalReference failed with " + e);
                 }
+            } else {
+                Msg.warn(this, "Failed to find location for " + sym.getNameAsString());
             }
         }
 
@@ -152,8 +169,7 @@ public class Cafe_ElfRelocationHandler extends AbstractElfRelocationHandler<Cafe
                 byteLength = 2;
                 break;
             case CafeRelocationType.R_PPC_REL24:
-                newValue = (symbolValue + addend - offset) >> 2;
-                newValue = ((newValue << 2) & Cafe_ElfRelocationConstants.PPC_LOW24);
+                newValue = (symbolValue + addend - offset) & Cafe_ElfRelocationConstants.PPC_LOW24;
                 newValue = (oldValue & ~Cafe_ElfRelocationConstants.PPC_LOW24) | newValue;
                 memory.setInt(relocationAddress, (int) newValue);
                 break;
