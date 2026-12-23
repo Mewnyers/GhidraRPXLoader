@@ -34,6 +34,7 @@ public class RplConverter {
 		BinaryReader reader = elfHeader.getReader();
 
 		// Write elf header
+		final int sectionHeaderOffset = 0x40;
 		ByteArrayOutputStream out = new ByteArrayOutputStream((int) byteProvider.length());
 		DataConverter dc = BigEndianDataConverter.INSTANCE;
 		out.write(ElfConstants.MAGIC_BYTES);
@@ -48,7 +49,7 @@ public class RplConverter {
 		out.write(dc.getBytes(elfHeader.e_version()));
 		out.write(dc.getBytes((int) elfHeader.e_entry()));
 		out.write(dc.getBytes((int) 0)); // phoff
-		out.write(dc.getBytes((int) 0x40)); // shoff
+		out.write(dc.getBytes(sectionHeaderOffset)); // shoff
 		out.write(dc.getBytes(elfHeader.e_flags()));
 		out.write(dc.getBytes(elfHeader.e_ehsize()));
 		out.write(dc.getBytes((short) 0)); // phentsize
@@ -56,10 +57,10 @@ public class RplConverter {
 		out.write(dc.getBytes(elfHeader.e_shentsize()));
 		out.write(dc.getBytes((short)elfHeader.getSectionHeaderCount()));
 		out.write(dc.getBytes((short)elfHeader.e_shstrndx()));
-		out.write(new byte[0x40 - 0x34]); // padding until section headers
+		out.write(new byte[sectionHeaderOffset - 0x34]); // padding until section headers
 
 		// Read sections
-		long sectionDataOffset = elfHeader.e_shoff() + ((long) elfHeader.getSectionHeaderCount() * elfHeader.e_shentsize());
+		long sectionDataOffset = sectionHeaderOffset + ((long) elfHeader.getSectionHeaderCount() * elfHeader.e_shentsize());
 		ByteArrayOutputStream sectionData = new ByteArrayOutputStream();
 
 		for (int i = 0; i < elfHeader.getSectionHeaderCount(); ++i) {
